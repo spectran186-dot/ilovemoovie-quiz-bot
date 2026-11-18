@@ -306,6 +306,7 @@ async function handleUpdate(env:Env,u:Update){
       const current=await env.DB.prepare("SELECT id FROM questions WHERE quiz_id=? ORDER BY position LIMIT 1 OFFSET ?").bind(quizId,session?.question_pos||0).first<{id:number}>();
       if(!session||session.completed||session.waiting_next||!current||current.id!==questionId){await tg(env,"answerCallbackQuery",{callback_query_id:c.id,text:"Этот вопрос уже пропущен или завершён."});return;}
       await tg(env,"answerCallbackQuery",{callback_query_id:c.id,text:"Вопрос пропущен."});
+      try{await tg(env,"editMessageReplyMarkup",{chat_id:c.message.chat.id,message_id:c.message.message_id,reply_markup:{inline_keyboard:[]}});}catch{}
       await env.DB.prepare("UPDATE sessions SET question_pos=question_pos+1,attempts=0,waiting_next=0 WHERE id=? AND question_pos=? AND waiting_next=0").bind(session.id,session.question_pos).run();
       return sendQuestion(env,c.message.chat.id,c.from.id,quizId);
     }
