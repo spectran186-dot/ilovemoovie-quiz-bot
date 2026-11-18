@@ -233,7 +233,7 @@ async function participantMessage(env:Env,m:TgMessage){
     const score=s.score+POINTS[attempt];
     await env.DB.prepare("UPDATE sessions SET score=?,question_pos=question_pos+1,attempts=0,waiting_next=1 WHERE id=?").bind(score,s.id).run();
     const note=s.annotation&&!s.annotation_media_file_id?"\n\n<blockquote>"+esc(s.annotation)+"</blockquote>":"";
-    const feedback=await say(env,chat,"✨🎞️✨ <b>БЛЕСТЯЩЕ! ПРАВИЛЬНЫЙ ОТВЕТ!</b> ✨🎬✨\n\n🏆 <b>+"+POINTS[attempt]+" балла</b>\n⭐ Всего: <b>"+score+"</b>\n\n🎉 Так держать!"+note,{reply_markup:{inline_keyboard:[[{text:"➡️ Следующий вопрос",callback_data:"next:"+s.quiz_id}]]}});if(s.annotation_media_file_id){const caption=s.annotation?"<blockquote>"+esc(s.annotation)+"</blockquote>":undefined;await tg(env,"sendPhoto",{chat_id:chat,photo:s.annotation_media_file_id,...(caption?{caption,parse_mode:"HTML"}:{})});}return feedback;
+    const feedback=await say(env,chat,"✨🎞️✨ <b>БЛЕСТЯЩЕ! ПРАВИЛЬНЫЙ ОТВЕТ!</b> ✨🎬✨\n\n🏆 <b>+"+POINTS[attempt]+ " "+(POINTS[attempt]===1?"балл":"балла")+"</b>\n⭐ Всего: <b>"+score+"</b>\n\n🎉 Так держать!"+note,{reply_markup:{inline_keyboard:[[{text:"➡️ Следующий вопрос",callback_data:"next:"+s.quiz_id}]]}});if(s.annotation_media_file_id){const caption=s.annotation?"<blockquote>"+esc(s.annotation)+"</blockquote>":undefined;await tg(env,"sendPhoto",{chat_id:chat,photo:s.annotation_media_file_id,...(caption?{caption,parse_mode:"HTML"}:{})});}return feedback;
   }
   if(attempt>=3){
     if(s.game_message_id)try{await tg(env,"editMessageReplyMarkup",{chat_id:chat,message_id:s.game_message_id,reply_markup:{inline_keyboard:[]}});}catch{}
