@@ -21,8 +21,8 @@ type TgUser = { id:number; username?:string; first_name?:string; last_name?:stri
 type TgMessage = { message_id:number; text?:string; caption?:string; photo?:Array<{file_id:string}>; video?:{file_id:string}; audio?:{file_id:string}; voice?:{file_id:string}; from?:TgUser; chat:{id:number;type:string} };
 type TgCallback = { id:string; from:TgUser; data?:string; message?:TgMessage };
 type Update = { update_id:number; message?:TgMessage; callback_query?:TgCallback };
-type Draft = { stage:string; title?:string; mode?:"text"|"choice"; questions:Array<{prompt:string;answer:string;aliases:string[];options:string[];media_type?:string|null;media_file_id?:string|null;annotation?:string}>; prompt?:string; answer?:string; options?:string[]; media_type?:string|null; media_file_id?:string|null };
-const POINTS:Record<number,number>={1:10,2:7,3:4};
+type Draft = { stage:string; title?:string; mode?:"text"|"choice"; questions:Array<{prompt:string;answer:string;aliases:string[];options:string[];media_type?:string|null;media_file_id?:string|null;annotation?:string;annotation_media_file_id?:string|null}>; prompt?:string; answer?:string; options?:string[]; media_type?:string|null; media_file_id?:string|null };
+const POINTS:Record<number,number>={1:3,2:2,3:1};
 const isoNow=()=>new Date().toISOString();
 const norm=(s:string)=>s.toLocaleLowerCase("ru-RU").replace(/ё/g,"е").normalize("NFKC").replace(/[^\p{L}\p{N}\s]/gu," ").trim().replace(/\s+/g," ");
 const admin=(env:Env,id:number)=>env.ADMIN_IDS.split(",").map(x=>x.trim()).filter(Boolean).includes(String(id));
@@ -93,7 +93,7 @@ async function saveQuiz(env:Env,id:number,d:Draft){
   const quizId=Number(result.meta.last_row_id);
   for(let i=0;i<d.questions.length;i++){
     const q=d.questions[i];
-    const qr=await env.DB.prepare("INSERT INTO questions(quiz_id,position,prompt,answer,options,media_type,media_file_id,annotation) VALUES(?,?,?,?,?,?,?,?)").bind(quizId,i+1,q.prompt,q.answer,JSON.stringify(q.options||[]),q.media_type||null,q.media_file_id||null,q.annotation||null).run();
+    const qr=await env.DB.prepare("INSERT INTO questions(quiz_id,position,prompt,answer,options,media_type,media_file_id,annotation,annotation_media_file_id) VALUES(?,?,?,?,?,?,?,?,?)").bind(quizId,i+1,q.prompt,q.answer,JSON.stringify(q.options||[]),q.media_type||null,q.media_file_id||null,q.annotation||null,q.annotation_media_file_id||null).run();
     const qid=Number(qr.meta.last_row_id);
     for(const a of q.aliases) await env.DB.prepare("INSERT INTO aliases(question_id,alias) VALUES(?,?)").bind(qid,a).run();
   }
@@ -145,7 +145,7 @@ async function adminMessage(env:Env,m:TgMessage){
     if(!count?.n) return say(env,chat,"В черновике нет вопросов.");
     if(!env.CHANNEL_ID||!env.BOT_USERNAME) return say(env,chat,"Не настроены CHANNEL_ID или BOT_USERNAME в Cloudflare.");
     const hours=Number(env.QUIZ_HOURS||48), end=new Date(Date.now()+hours*3600000).toISOString();
-    const sent=await tg(env,"sendMessage",{chat_id:env.CHANNEL_ID,parse_mode:"HTML",text:`🎬 <b>${esc(q.title)}</b>\n\nНовая кино-викторина!\nВнутри ${count.n} вопросов. На каждый — три попытки. Викторина доступна ${hours} часов.`,reply_markup:{inline_keyboard:[[{text:"🎬 Участвовать в викторине",url:`https://t.me/${env.BOT_USERNAME}?start=quiz_${id}`}]]}}) as {message_id:number};
+    const sent=await tg(env,"sendMessage",{chat_id:env.CHANNEL_ID,parse_mode:"HTML",text:`🎬 <b>${esc(q.title)}</b>\n\nНовая викторина!\nВнутри ${count.n} вопросов. На каждый — три попытки. Викторина доступна ${hours} часов.`,reply_markup:{inline_keyboard:[[{text:"🎬 Участвовать в викторине",url:`https://t.me/${env.BOT_USERNAME}?start=quiz_${id}`}]]}}) as {message_id:number};
     // A republish starts a completely fresh round for every participant.
     // Keep the quiz/questions/answers, but remove all old sessions and scores.
     await env.DB.prepare("DELETE FROM sessions WHERE quiz_id=?").bind(id).run();
@@ -164,7 +164,7 @@ async function adminMessage(env:Env,m:TgMessage){
   else if(d.stage==="correct"){const n=Number(text);if(!Number.isInteger(n)||n<1||n>(d.options||[]).length)return say(env,chat,"Отправь номер правильного варианта.");d.answer=d.options![n-1];d.stage="aliases";}
   else if(d.stage==="answer"){if(!text)return say(env,chat,"Ответ не должен быть пустым.");d.answer=text;d.options=[];d.stage="aliases";}
   else if(d.stage==="aliases"){d.questions.push({prompt:d.prompt!,answer:d.answer!,aliases:text==="—"?[]:text.split(";").map(x=>x.trim()).filter(Boolean),options:d.options||[],media_type:d.media_type||null,media_file_id:d.media_file_id||null});d.stage="annotation";}
-  else if(d.stage==="annotation"){d.questions[d.questions.length-1].annotation=text==="—"?"":text;d.prompt=undefined;d.answer=undefined;d.options=undefined;d.media_type=null;d.media_file_id=null;d.stage="more";}
+  else if(d.stage==="annotation"){d.questions[d.questions.length-1].annotation=text==="—"?"":text;d.questions[d.questions.length-1].annotation_media_file_id=m.photo?.length?m.photo[m.photo.length-1].file_id:null;d.prompt=undefined;d.answer=undefined;d.options=undefined;d.media_type=null;d.media_file_id=null;d.stage="more";}
   else if(d.stage==="more"){
     if(text==="+"){d.stage="prompt";}
     else if(["готово","готово!","done"].includes(text.toLowerCase())){
@@ -173,7 +173,7 @@ async function adminMessage(env:Env,m:TgMessage){
     } else return say(env,chat,"Отправь «+» для следующего вопроса или «готово» для сохранения.");
   }
   await putDraft(env,uid,d);
-  const prompts:Record<string,string>={mode:"Выбери режим ответа кнопкой.",prompt:"Отправь текст вопроса или фото/видео/аудио с подписью.",options:"Отправь 2–6 вариантов, каждый с новой строки.",correct:"Отправь номер правильного варианта.",answer:"Укажи правильный ответ.",aliases:"Укажи альтернативные варианты через ; или отправь —",annotation:"Добавь краткую справку к правильному ответу или отправь — чтобы пропустить.",more:`Вопросов добавлено: ${d.questions.length}. Отправь «+» для следующего вопроса или «готово» для сохранения.`};
+  const prompts:Record<string,string>={mode:"Выбери режим ответа кнопкой.",prompt:"Отправь текст вопроса или фото/видео/аудио с подписью.",options:"Отправь 2–6 вариантов, каждый с новой строки.",correct:"Отправь номер правильного варианта.",answer:"Укажи правильный ответ.",aliases:"Укажи альтернативные варианты через ; или отправь —",annotation:"Добавь текстовую справку и/или прикрепи картинку. Можно отправить только картинку; отправь — чтобы пропустить.",more:`Вопросов добавлено: ${d.questions.length}. Отправь «+» для следующего вопроса или «готово» для сохранения.`};
   const kb:Record<string,any>={mode:{inline_keyboard:[[{text:"🔘 Варианты ответа",callback_data:"wiz:mode:choice"},{text:"✍️ Свой ответ",callback_data:"wiz:mode:text"}],[{text:"✖️ Отмена",callback_data:"wiz:cancel"}]]},annotation:{inline_keyboard:[[{text:"Пропустить",callback_data:"wiz:annotation:skip"}],[{text:"✖️ Отмена",callback_data:"wiz:cancel"}]]},more:{inline_keyboard:[[{text:"➕ Добавить вопрос",callback_data:"wiz:more"},{text:"💾 Сохранить квиз",callback_data:"wiz:save"}],[{text:"✖️ Отмена",callback_data:"wiz:cancel"}]]}};return say(env,chat,d.stage==="title"?"Отправь название викторины.":prompts[d.stage]||"Продолжим.",kb[d.stage]?{reply_markup:kb[d.stage]}:{});
 }
 async function sendQuestion(env:Env,chat:number,userId:number,quizId:number){
@@ -197,7 +197,7 @@ async function sendQuestion(env:Env,chat:number,userId:number,quizId:number){
     const options=JSON.parse(q.options||"[]") as string[];
     body+="\nВыбери один вариант:";
     reply_markup={inline_keyboard:options.map((v,i)=>[{text:v,callback_data:"a:"+quizId+":"+q.id+":"+i}])};
-  }else body+="\nНапиши свой ответ сообщением.";
+  }else {body+="\nНапиши свой ответ сообщением.";reply_markup={inline_keyboard:[[{text:"➡️ Следующий вопрос",callback_data:"skip:"+quizId+":"+q.id}]]};}
   const sent=await say(env,chat,body,reply_markup?{reply_markup}:{}) as {message_id:number};
   await env.DB.prepare("UPDATE sessions SET game_message_id=?,waiting_next=0 WHERE id=?").bind(sent.message_id,s.id).run();
 }
@@ -222,7 +222,7 @@ async function participantMessage(env:Env,m:TgMessage){
   if(text==="/privacy"){ const u=await env.DB.prepare("SELECT private FROM users WHERE id=?").bind(uid).first<{private:number}>(); if(!u)return say(env,chat,"Сначала отправь /start."); const next=u.private?0:1; await env.DB.prepare("UPDATE users SET private=? WHERE id=?").bind(next,uid).run(); return say(env,chat,next?"Твоё имя скрыто в рейтинге.":"Твоё имя снова отображается в рейтинге."); }
   if(text==="/leaderboard"){ const r=await env.DB.prepare("SELECT u.full_name,SUM(s.score) score FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.completed=1 AND u.private=0 GROUP BY u.id ORDER BY score DESC,u.full_name LIMIT 20").all<{full_name:string;score:number}>(); if(!r.results.length)return say(env,chat,"Рейтинг пока пуст. Стань первым участником!"); return say(env,chat,"🏆 <b>Рейтинг кино-викторины</b>\n"+r.results.map((x,i)=>(i+1)+". "+esc(x.full_name)+" — "+x.score+" баллов").join("\n")); }
   if(!text||text.startsWith("/"))return;
-  const s=await env.DB.prepare("SELECT s.*,q.id AS question_id,q.answer,q.annotation FROM sessions s JOIN questions q ON q.quiz_id=s.quiz_id AND q.position=s.question_pos+1 WHERE s.user_id=? AND s.completed=0 ORDER BY s.started_at DESC LIMIT 1").bind(uid).first<any>();
+  const s=await env.DB.prepare("SELECT s.*,q.id AS question_id,q.answer,q.annotation,q.annotation_media_file_id FROM sessions s JOIN questions q ON q.quiz_id=s.quiz_id AND q.position=s.question_pos+1 WHERE s.user_id=? AND s.completed=0 ORDER BY s.started_at DESC LIMIT 1").bind(uid).first<any>();
   if(!s)return;
   try { await tg(env,"deleteMessage",{chat_id:chat,message_id:m.message_id}); } catch {}
   const aliases=await env.DB.prepare("SELECT alias FROM aliases WHERE question_id=?").bind(s.question_id).all<{alias:string}>();
@@ -232,8 +232,8 @@ async function participantMessage(env:Env,m:TgMessage){
     if(s.game_message_id)try{await tg(env,"editMessageReplyMarkup",{chat_id:chat,message_id:s.game_message_id,reply_markup:{inline_keyboard:[]}});}catch{}
     const score=s.score+POINTS[attempt];
     await env.DB.prepare("UPDATE sessions SET score=?,question_pos=question_pos+1,attempts=0,waiting_next=1 WHERE id=?").bind(score,s.id).run();
-    const note=s.annotation?"\n\n<blockquote>"+esc(s.annotation)+"</blockquote>":"";
-    return say(env,chat,"✨🎞️✨ <b>БЛЕСТЯЩЕ! ПРАВИЛЬНЫЙ ОТВЕТ!</b> ✨🎬✨\n\n🏆 <b>+"+POINTS[attempt]+" баллов</b>\n⭐ Всего: <b>"+score+"</b>\n\n🎉 Так держать!"+note,{reply_markup:{inline_keyboard:[[{text:"➡️ Следующий вопрос",callback_data:"next:"+s.quiz_id}]]}});
+    const note=s.annotation&&!s.annotation_media_file_id?"\n\n<blockquote>"+esc(s.annotation)+"</blockquote>":"";
+    const feedback=await say(env,chat,"✨🎞️✨ <b>БЛЕСТЯЩЕ! ПРАВИЛЬНЫЙ ОТВЕТ!</b> ✨🎬✨\n\n🏆 <b>+"+POINTS[attempt]+" балла</b>\n⭐ Всего: <b>"+score+"</b>\n\n🎉 Так держать!"+note,{reply_markup:{inline_keyboard:[[{text:"➡️ Следующий вопрос",callback_data:"next:"+s.quiz_id}]]}});if(s.annotation_media_file_id){const caption=s.annotation?"<blockquote>"+esc(s.annotation)+"</blockquote>":undefined;await tg(env,"sendPhoto",{chat_id:chat,photo:s.annotation_media_file_id,...(caption?{caption,parse_mode:"HTML"}:{})});}return feedback;
   }
   if(attempt>=3){
     if(s.game_message_id)try{await tg(env,"editMessageReplyMarkup",{chat_id:chat,message_id:s.game_message_id,reply_markup:{inline_keyboard:[]}});}catch{}
@@ -299,6 +299,16 @@ async function handleUpdate(env:Env,u:Update){
       if(c.message) return tg(env,"editMessageText",{chat_id:c.message.chat.id,message_id:c.message.message_id,text:`🗑 Викторина #${id} «${esc(q.title)}» удалена вместе с игровыми данными.`});
       return;
     }
+    const skip=data.match(/^skip:(\d+):(\d+)$/);
+    if(skip&&c.message?.chat.type==="private"){
+      const quizId=Number(skip[1]),questionId=Number(skip[2]);
+      const session=await env.DB.prepare("SELECT id,question_pos,completed,waiting_next FROM sessions WHERE user_id=? AND quiz_id=?").bind(c.from.id,quizId).first<any>();
+      const current=await env.DB.prepare("SELECT id FROM questions WHERE quiz_id=? ORDER BY position LIMIT 1 OFFSET ?").bind(quizId,session?.question_pos||0).first<{id:number}>();
+      if(!session||session.completed||session.waiting_next||!current||current.id!==questionId){await tg(env,"answerCallbackQuery",{callback_query_id:c.id,text:"Этот вопрос уже пропущен или завершён."});return;}
+      await tg(env,"answerCallbackQuery",{callback_query_id:c.id,text:"Вопрос пропущен."});
+      await env.DB.prepare("UPDATE sessions SET question_pos=question_pos+1,attempts=0,waiting_next=0 WHERE id=? AND question_pos=? AND waiting_next=0").bind(session.id,session.question_pos).run();
+      return sendQuestion(env,c.message.chat.id,c.from.id,quizId);
+    }
     const next=data.match(/^next:(\d+)$/);
     if(next&&c.message?.chat.type==="private"){
       const quizId=Number(next[1]);
@@ -326,7 +336,7 @@ async function handleUpdate(env:Env,u:Update){
   const m=u.message;
   if(!m?.from||m.chat.type!=="private")return;
   await userUpsert(env,m.from);
-  if(admin(env,m.from.id)){const draft=await getDraft(env,m.from.id);if(draft?.stage==="prompt"&&(m.photo||m.video||m.audio||m.voice||m.caption))return adminMessage(env,m);if(!m.text)return;return adminMessage(env,m);}
+  if(admin(env,m.from.id)){const draft=await getDraft(env,m.from.id);if((draft?.stage==="prompt"&&(m.photo||m.video||m.audio||m.voice||m.caption))||(draft?.stage==="annotation"&&(m.photo||m.caption)))return adminMessage(env,m);if(!m.text)return;return adminMessage(env,m);}
   return participantMessage(env,m);
 }
 export default {
